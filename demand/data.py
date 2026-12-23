@@ -49,6 +49,14 @@ def validate(df: pd.DataFrame) -> pd.DataFrame:
     per_series = df.groupby(KEYS).size()
     if (per_series != days).any():
         raise ValueError(f"gaps: {int((per_series != days).sum())} store-item series are missing days")
+    # A day missing from EVERY series shrinks both counts above equally, so
+    # check the observed calendar range itself (row-based lags depend on it).
+    observed = pd.to_datetime(df.date).dt.normalize().unique()
+    if len(observed) > 1:
+        span = (observed.max() - observed.min()).days + 1
+        if span != len(observed):
+            missing_days = span - len(observed)
+            raise ValueError(f"gaps: {missing_days} calendar day(s) missing from all series")
     return df
 
 
