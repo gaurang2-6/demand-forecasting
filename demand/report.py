@@ -4,7 +4,9 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
+import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
 BLUE, ORANGE, INK, INK2, GRID, SURFACE = "#2a78d6", "#eb6834", "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
@@ -28,6 +30,41 @@ def save(fig, out, name):
     fig.tight_layout()
     fig.savefig(out / "figures" / f"{name}.png", dpi=150)
     plt.close(fig)
+def _names(models):
+    return " and ".join(LABELS[m] for m in sorted(models, key=list(LABELS).index))
+
+
+def backtest_title(fm):
+    """Title from fold metrics: handles ties and winners that change by quarter."""
+    if fm.empty:
+        return "WAPE by model and quarter"
+    best = fm.groupby("fold_start").wape.transform("min")
+    leaders = fm[np.isclose(fm.wape, best)].groupby("fold_start").model.agg(set)
+    common = set.intersection(*leaders)
+    if len(common) == 1:
+        return f"{_names(common)} is the most accurate in every quarter"
+    if common:
+        return f"{_names(common)} tie for most accurate in every quarter"
+    return "The most accurate model changes from quarter to quarter"
+
+
+def stock_leaders(s, target=0.95):
+    """Models that reached the service target, then those with the least safety stock."""
+    met = s[s.cycle_service_level >= target]
+    if met.empty:
+        return []
+    least = met.safety_stock_days.min()
+    return list(met.index[np.isclose(met.safety_stock_days, least)])
+
+
+def stock_title(s, target=0.95):
+    leaders = stock_leaders(s, target)
+    if not leaders:
+        return f"No model meets the {target:.0%} service target"
+    verb = "meets" if len(leaders) == 1 else "meet"
+    return f"{_names(leaders)} {verb} the {target:.0%} target with the least safety stock"
+
+
 
 
 def fig_history(r, out):
@@ -75,7 +112,7 @@ def fig_backtest(r, out):
                                        for i in range(len(starts))])
     ax.set(ylabel="WAPE, % of units (lower is better)", ylim=(0, None), xlim=(-0.2, len(starts) + 0.9))
     ax.legend(loc="lower left", ncol=2)
-    ax.set_title("LightGBM is the most accurate in every quarter", pad=12)
+    ax.set_title(backtest_title(fm), pad=12)
     save(fig, out, "backtest")
 
 
@@ -105,7 +142,8 @@ def fig_example(r, out, store=2, item=28):
 def fig_stock(r, out):
     s = r["stock"][r["stock"].target_service == 0.95].set_index("model").loc[list(LABELS)].iloc[::-1]
     fig, ax = plt.subplots(figsize=(8.5, 3.6))
-    colors = [BLUE if m == "lightgbm" else GREY for m in s.index]
+    leaders = stock_leaders(s)
+    colors = [BLUE if m in leaders else GREY for m in s.index]
     ax.barh([LABELS[m] for m in s.index], s.safety_stock_days, color=colors, height=0.6)
     for i, (m, row) in enumerate(s.iterrows()):
         ax.annotate(f"{row.safety_stock_days:.2f} days  ·  {row.cycle_service_level:.0%} of weeks fully served",
@@ -114,7 +152,7 @@ def fig_stock(r, out):
     ax.grid(axis="y", visible=False)
     ax.set(xlabel="Safety stock for a 95% service target (days of average demand)",
            xlim=(0, s.safety_stock_days.max() * 1.9))
-    ax.set_title("LightGBM meets the 95% target with the least safety stock", pad=12)
+    ax.set_title(textwrap.fill(stock_title(s), 55), pad=12)
     save(fig, out, "safety_stock")
 
 
