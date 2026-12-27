@@ -33,6 +33,20 @@ def safety_stock(calibration: pd.DataFrame, service: float = 0.95) -> pd.Series:
 
 def stock_outcome(holdout: pd.DataFrame, ss: pd.Series) -> dict:
     """Order up to forecast + safety stock each week; see what happens against real demand."""
+    # A missing (store, item) joins as NaN and the sums below silently skip
+    # its shortage, flattering the fill rate; duplicates and non-finite
+    # values corrupt the same sums. Reject all three before joining (#13).
+    # Repeated weeks for one pair are fine: coverage is per unique pair.
+    duplicated = ss.index[ss.index.duplicated()].unique().tolist()
+    if duplicated:
+        raise ValueError(f"duplicate safety stock for (store, item): {duplicated}")
+    needed = pd.MultiIndex.from_frame(holdout[KEYS].drop_duplicates())
+    missing = needed.difference(ss.index).tolist()
+    if missing:
+        raise ValueError(f"missing safety stock for (store, item): {missing}")
+    non_finite = ss[~np.isfinite(ss.to_numpy(dtype=float))].index.tolist()
+    if non_finite:
+        raise ValueError(f"non-finite safety stock for (store, item): {non_finite}")
     h = holdout.join(ss, on=KEYS)
     stock = h.forecast + h.safety_stock
     short = (h.sales - stock).clip(lower=0)
