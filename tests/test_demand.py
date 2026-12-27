@@ -99,3 +99,40 @@ def test_metrics_without_sales(forecast, smape, rmse):
 def test_metrics_reject_invalid_shapes(sales, forecast):
     with pytest.raises(ValueError, match="matching, non-empty"):
         evaluate.metrics(sales, forecast)
+
+
+def _stock_holdout():
+    # Two items, two weeks each; forecast 0 so stock is the safety stock.
+    return pd.DataFrame({
+        "store": [1, 1, 1, 1], "item": [1, 1, 2, 2], "week": [0, 1, 0, 1],
+        "forecast": [0.0] * 4, "sales": [10.0, 6.0, 4.0, 9.0],
+    })
+
+
+def _safety(values, pairs=((1, 1), (1, 2))):
+    index = pd.MultiIndex.from_tuples(pairs, names=["store", "item"])
+    return pd.Series(values, index=index, name="safety_stock", dtype=float)
+
+
+def test_stock_outcome_by_hand():
+    # Item 1 safety 8: lost 2 + 0. Item 2 safety 5: lost 0 + 4.
+    out = evaluate.stock_outcome(_stock_holdout(), _safety([8.0, 5.0]))
+    assert out["lost_units"] == 6
+    assert out["fill_rate"] == pytest.approx(1 - 6 / 29)
+
+
+def test_stock_outcome_accepts_zero_safety_stock():
+    out = evaluate.stock_outcome(_stock_holdout(), _safety([0.0, 5.0]))
+    assert out["lost_units"] == 10 + 6 + 0 + 4
+
+
+@pytest.mark.parametrize("ss, message", [
+    (_safety([8.0], pairs=((1, 1),)), "missing safety stock.*\(1, 2\)"),
+    (_safety([8.0, 8.0, 5.0], pairs=((1, 1), (1, 1), (1, 2))),
+     "duplicate safety stock.*\(1, 1\)"),
+    (_safety([8.0, np.nan]), "non-finite safety stock.*\(1, 2\)"),
+    (_safety([np.inf, 5.0]), "non-finite safety stock.*\(1, 1\)"),
+])
+def test_stock_outcome_rejects_bad_safety_stock(ss, message):
+    with pytest.raises(ValueError, match=message):
+        evaluate.stock_outcome(_stock_holdout(), ss)
